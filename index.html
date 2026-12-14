@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes">
+<title>PAWSHOT</title>
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="PAWSHOT">
+<meta property="og:image" content="TemplateData/header.jpg">
+<link rel="icon" href="TemplateData/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="TemplateData/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="TemplateData/icon-192.png">
+<link rel="stylesheet" href="TemplateData/pawshot.css">
+<!--PW_INLINE_LOADER-->
+</head>
+<body>
+<div id="pw-stage">
+  <div id="pw-frame">
+    <canvas id="unity-canvas" width="1280" height="720" tabindex="-1"></canvas>
+    <button id="pw-fs" type="button" aria-label="Fullscreen" data-label="FULLSCREEN">
+      <svg class="pw-enter" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M2 2h3v1H3v2H2zM7 2h3v3H9V3H7zM2 7h1v2h2v1H2zM9 7h1v3H7V9h2z"/></svg>
+      <svg class="pw-exit" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M4 2h1v3H2V4h2zM7 2h1v2h2v1H7zM2 7h3v3H4V8H2zM7 7h3v1H8v2H7z"/></svg>
+    </button>
+  </div>
+</div>
+
+<div id="pw-loader">
+  <div class="pw-art pw-art-hero"><img src="TemplateData/hero.jpg" alt=""></div>
+  <div class="pw-art pw-art-header"><img src="TemplateData/header.jpg" alt=""></div>
+  <div class="pw-art pw-art-capsule"><img src="TemplateData/capsule.jpg" alt=""></div>
+  <div class="pw-vignette"></div>
+  <div class="pw-loader-shade"></div>
+  <div class="pw-scan"></div>
+  <div class="pw-roll"></div>
+  <div class="pw-osd pw-osd-tl"><b>&#9658;</b> PLAY</div>
+  <div class="pw-osd pw-osd-br">SP <span id="pw-tc">0:00:00</span></div>
+  <div class="pw-ui">
+    <img class="pw-logo" src="TemplateData/logo.png" alt="PAWSHOT">
+    <div class="pw-bar"><div class="pw-fill" id="pw-fill"></div></div>
+    <div class="pw-status"><span id="pw-stat">LOADING</span><span id="pw-pct">0%</span></div>
+    <div class="pw-start">CLICK TO START</div>
+  </div>
+  <div id="pw-err"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var canvas = document.getElementById("unity-canvas");
+  var loader = document.getElementById("pw-loader");
+  var fill = document.getElementById("pw-fill");
+  var stat = document.getElementById("pw-stat");
+  var pct = document.getElementById("pw-pct");
+  var errBox = document.getElementById("pw-err");
+  var shown = 0;
+
+  function setProgress(p, label) {
+    p = Math.max(shown, Math.min(1, p));
+    shown = p;
+    fill.style.width = (p * 100).toFixed(1) + "%";
+    pct.textContent = Math.floor(p * 100) + "%";
+    if (label) stat.textContent = label;
+  }
+
+  function showError(msg) {
+    errBox.innerHTML = msg;
+    errBox.className = "pw-on";
+  }
+
+  // Only real errors are shown; Unity's routine warnings stay in the console.
+  function showBanner(msg, type) {
+    if (type === "error") showError(msg);
+    else console.warn(msg);
+  }
+
+  // VHS timecode in the corner of the loading screen.
+  var t0 = Date.now();
+  var tcEl = document.getElementById("pw-tc");
+  var tcTimer = setInterval(function () {
+    var s = Math.floor((Date.now() - t0) / 1000);
+    tcEl.textContent = Math.floor(s / 3600) + ":" + ("0" + Math.floor(s / 60) % 60).slice(-2) + ":" + ("0" + s % 60).slice(-2);
+  }, 250);
+
+  // ---------- fullscreen button ----------
+  var stage = document.getElementById("pw-stage");
+  var fsBtn = document.getElementById("pw-fs");
+  var idle = 0;
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function toggleFullscreen() {
+    if (fsElement()) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else {
+      var req = stage.requestFullscreen || stage.webkitRequestFullscreen;
+      if (req) {
+        var r = req.call(stage, { navigationUI: "hide" });
+        if (r && r.catch) r.catch(function () {});
+      }
+    }
+  }
+  function onFsChange() {
+    var on = !!fsElement();
+    document.body.classList.toggle("pw-is-fs", on);
+    fsBtn.setAttribute("data-label", on ? "EXIT FULLSCREEN" : "FULLSCREEN");
+    fsBtn.setAttribute("aria-label", on ? "Exit fullscreen" : "Fullscreen");
+  }
+  document.addEventListener("fullscreenchange", onFsChange);
+  document.addEventListener("webkitfullscreenchange", onFsChange);
+  ["pointerdown", "mousedown", "mouseup", "touchstart", "touchend", "click"].forEach(function (ev) {
+    fsBtn.addEventListener(ev, function (e) { e.stopPropagation(); }, false);
+  });
+  fsBtn.addEventListener("click", function () {
+    toggleFullscreen();
+    fsBtn.blur();
+    canvas.focus();
+  });
+  function poke() {
+    document.body.classList.add("pw-show-ui");
+    clearTimeout(idle);
+    idle = setTimeout(function () { document.body.classList.remove("pw-show-ui"); }, 2200);
+  }
+  stage.addEventListener("mousemove", poke);
+  stage.addEventListener("touchstart", poke, { passive: true });
+  if (!(document.fullscreenEnabled || document.webkitFullscreenEnabled)) fsBtn.style.display = "none";
+
+  // ---------- build files ----------
+  var buildUrl = "Build";
+  var loaderUrl = buildUrl + "/WebGL Build.loader.js";
+  var config = {
+    arguments: [],
+    dataUrl: buildUrl + "/WebGL Build.data.unityweb",
+    frameworkUrl: buildUrl + "/WebGL Build.framework.js.unityweb",
+    codeUrl: buildUrl + "/WebGL Build.wasm.unityweb",
+    streamingAssetsUrl: "StreamingAssets",
+    companyName: "DefaultCompany",
+    productName: "PAWSHOT",
+    productVersion: "1.0",
+    showBanner: showBanner
+  };
+  if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) config.devicePixelRatio = 1;
+
+  // ---------- single-file mode: unpack the build that is embedded in this page ----------
+  function decodeBase64(s) {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);
+    var bin = atob(s), n = bin.length, out = new Uint8Array(n);
+    for (var i = 0; i < n; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function nextFrame() { return new Promise(function (r) { setTimeout(r, 0); }); }
+
+  function unpackEmbedded(embed) {
+    var keys = Object.keys(embed);
+    var total = 0, done = 0;
+    keys.forEach(function (k) { total += embed[k].n; });
+    var urls = {};
+    var chain = Promise.resolve();
+    keys.forEach(function (key) {
+      chain = chain.then(function () {
+        var info = embed[key], parts = [], i = 0;
+        function step() {
+          if (i >= info.n) return Promise.resolve();
+          var el = document.getElementById("pw-" + key + "-" + i);
+          parts.push(decodeBase64(el.textContent));
+          el.parentNode.removeChild(el);
+          i++; done++;
+          setProgress(0.3 * done / total, "UNPACKING");
+          return nextFrame().then(step);
+        }
+        return step().then(function () {
+          var blob = new Blob(parts);
+          parts = null;
+          if (!info.gz || typeof DecompressionStream !== "function") return blob;
+          return new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).blob()
+            .catch(function () { return blob; }); // Unity's loader can still decompress it itself
+        }).then(function (blob) {
+          urls[key] = URL.createObjectURL(new Blob([blob], { type: info.type }));
+        });
+      });
+    });
+    return chain.then(function () { return urls; });
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      if (typeof createUnityInstance === "function") return resolve();
+      var s = document.createElement("script");
+      s.src = src;
+      s.onload = function () { resolve(); };
+      s.onerror = function () { reject("Could not load " + src); };
+      document.body.appendChild(s);
+    });
+  }
+
+  function ready(unityInstance) {
+    clearInterval(tcTimer);
+    setProgress(1, "READY");
+    loader.classList.add("pw-ready");
+    window.pawshotInstance = unityInstance;
+    function start(e) {
+      if (e && e.type === "keydown" && (e.key === "F11" || e.key === "F12")) return;
+      loader.removeEventListener("pointerup", start);
+      document.removeEventListener("keydown", start, true);
+      loader.classList.add("pw-gone");
+      canvas.focus();
+      setTimeout(function () { loader.style.display = "none"; }, 750);
+    }
+    loader.addEventListener("pointerup", start);
+    document.addEventListener("keydown", start, true);
+  }
+
+  function boot() {
+    var embed = window.PAWSHOT_EMBED;
+    var base = 0;
+    var prep;
+    if (embed) {
+      base = 0.3;
+      prep = unpackEmbedded(embed).then(function (u) {
+        if (u.data) config.dataUrl = u.data;
+        if (u.framework) config.frameworkUrl = u.framework;
+        if (u.code) config.codeUrl = u.code;
+        if (u.video) window.PAWSHOT_VIDEO_URL = u.video;
+      });
+    } else {
+      prep = loadScript(loaderUrl);
+    }
+    prep.then(function () {
+      setProgress(base, "LOADING");
+      return createUnityInstance(canvas, config, function (p) {
+        setProgress(base + (1 - base) * p, p >= 0.9 ? "STARTING" : "LOADING");
+      });
+    }).then(ready).catch(function (message) {
+      stat.textContent = "ERROR";
+      showError(String(message));
+    });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+</script>
+<!--PW_EMBED-->
+</body>
+</html>
